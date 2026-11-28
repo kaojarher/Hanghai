@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>航海霸業 · 2.5D 大航海</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#112233">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="航海霸業">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+:root{--bg:#000;--fg:#e8dcc0;--btn:#2b3a55;--bd:#8a7a55;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,"Noto Sans TC",sans-serif}
+.wrap{max-width:520px;margin:0 auto;padding:8px}
+.menu{display:flex;gap:4px;margin-bottom:4px}
+button{background:var(--btn);color:var(--fg);border:2px solid var(--bd);border-radius:6px;padding:8px 0;font-size:14px;touch-action:manipulation}
+.menu button{flex:1;font-size:13px;padding:6px 0}.menu .on{border-color:#c33}
+.stage{position:relative;border:3px solid var(--bd);border-radius:4px;overflow:hidden;aspect-ratio:1;background:#123;touch-action:none}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#base{image-rendering:pixelated}
+.ctl{display:flex;gap:6px;margin-top:8px}.ctl button{flex:1;font-size:18px;padding:12px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips button{padding:6px 10px;font-size:13px;border-radius:14px}
+.hint{font-size:12px;opacity:.7;margin-top:6px}.modal{position:absolute;inset:0;background:rgba(10,14,25,.96);overflow:auto;padding:8px;display:none;font-size:14px}.row{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:5px 0;border-bottom:1px solid #334}.row button,.tabs button{padding:5px 8px;font-size:13px;margin-left:3px}.tabs{display:flex;gap:4px;margin:6px 0}.tabs button{flex:1;margin:0}.tabs .on{border-color:#ffd54a}.msg{color:#ffd54a;min-height:18px;font-size:13px}button:disabled{opacity:.4}.bar{font-size:13px;margin:3px 0}
+.ic{display:inline-block;vertical-align:middle;line-height:1;font-size:var(--s)}
+.spr .ic{font-size:0;width:var(--s);height:var(--s);background:url(sprites.png) no-repeat;background-size:calc(var(--s)*4) calc(var(--s)*4);background-position:calc(var(--c)*var(--s)*-1) calc(var(--r)*var(--s)*-1)}
+.pwa{font-size:12px;margin-top:6px}.pwa button{padding:6px 10px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <div class="menu"><button id="mapBtn">航線圖</button><button onclick="openInfo('deck')">甲板</button><button onclick="openInfo('info')">資訊</button><button onclick="openInfo('crew')">分配水手</button><button id="cityBtn" onclick="toggleCity()">探索城市</button><button class="on" onclick="openFn()">功能</button></div>
+ <div class="stage"><canvas id="base" width="240" height="240"></canvas><canvas id="ov" width="480" height="480"></canvas></div>
+ <div class="ctl"><button id="bl">◀</button><button id="bu">⏩ 加速</button><button id="bd">⏪ 減速</button><button id="dock" disabled onclick="dockAct()">⚓ 靠港</button><button id="br">▶</button></div>
+ <div class="chips" id="chips"></div>
+ <div class="hint">方向鍵／WASD 操舵；點港口名稱啟動自動航行，可橫跨大陸之間的海域。</div>
+<div class="pwa"><button id="installBtn" hidden>📲 安裝到裝置</button><span id="iosHint" hidden>iPhone／iPad：Safari 點「分享」→「加入主畫面」即可安裝。</span></div>
+</div>
+<script>
+const SPR={ship0:[0,0,'🚢'],ship1:[1,0,'⛴️'],ship2:[2,0,'🚤'],ship3:[3,0,'🛳️'],pirate:[0,1,'⛵'],castle:[1,1,'🏰'],museum:[2,1,'🏛️'],shrine:[3,1,'⛩️'],tent:[0,2,'🎪'],lighthouse:[1,2,'🗼'],fountain:[2,2,'⛲'],car:[3,2,'🚗'],house0:[0,3,'🏠'],house1:[0,3,'🏘️'],house2:[0,3,'🏢'],house3:[0,3,'🏬'],tree:[1,3,'🌳'],anchor:[2,3,'⚓'],chest:[3,3,'📦'],npc:[1,0,'🚢'],boat:[0,0,'🚢']};
+// 精靈圖 sprites.png（4×4，每格 160px）；讀不到就維持 emoji
+let SOK=0;const sheet=new Image();sheet.onload=()=>{SOK=1;document.documentElement.classList.add('spr')};sheet.onerror=()=>{SOK=0};sheet.src='sprites.png';
+const ico=(k,s=18)=>{const v=SPR[k];return '<span class="ic" style="--s:'+s+'px;--c:'+v[0]+';--r:'+v[1]+'">'+v[2]+'</span>'};
+document.getElementById('dock').innerHTML=ico('anchor',16)+' 靠港';
+let N=512;const W=240,HZ=70,F=140,K=1500,SEA=.55,SEED=20261128;
+const hs=(x,y)=>{let n=Math.imul(x,374761393)^Math.imul(y,668265263)^SEED;n=Math.imul(n^(n>>>13),1274126177);return((n^(n>>>16))>>>0)/4294967296};
+const sm=t=>t*t*(3-2*t);
+const vn=(x,y)=>{const i=Math.floor(x),j=Math.floor(y),a=sm(x-i),b=sm(y-j);return(hs(i,j)*(1-a)+hs(i+1,j)*a)*(1-b)+(hs(i,j+1)*(1-a)+hs(i+1,j+1)*a)*b};
+const fbm=(x,y)=>{let s=0,t=0,a=1,f=1;for(let o=0;o<5;o++){s+=vn(x*f,y*f)*a;t+=a;a/=2;f*=2}return s/t};
+// ---- world
+let LD=new Uint8Array(N*N),COL=new Uint32Array(N*N);
+const pack=(r,g,b)=>(255<<24)|(b<<16)|(g<<8)|r;
+for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+ const e0=Math.max(Math.abs(x-N/2),Math.abs(y-N/2))/(N/2);
+ const e=fbm(x/N*4.5,y/N*4.5)-Math.pow(e0,5)*.4,i=y*N+x,d=e-SEA;
+ if(d<0){const t=Math.min(1,-d/.22);COL[i]=pack(60-50*t|0,130-95*t|0,190-80*t|0)}
+ else{LD[i]=1;const n=hs(x,y)*14;
+  COL[i]=d<.02?pack(214,190+n,130):d<.1?pack(80+n,150+n*2,60):d<.17?pack(40+n,100+n,45):d<.23?pack(120+n,115+n,110+n):pack(235,238,240)}
+}
+const land=(x,y)=>x<1||y<1||x>=N-1||y>=N-1||LD[(y|0)*N+(x|0)]===1;
+// ---- ports
+const names=['里斯本','威尼斯','開羅','泉州','長崎','熱那亞','倫敦','阿姆斯特丹','伊斯坦堡','加爾各答'];
+const ports=[];let tries=0;
+while(ports.length<names.length&&tries++<60000){
+ const x=20+hs(tries,11)*(N-40)|0,y=20+hs(tries,12)*(N-40)|0,i=y*N+x;
+ if(!LD[i]||COL[i]!==COL[i]&&0)continue;
+ if(ports.some(p=>Math.hypot(p.x-x,p.y-y)<70))continue;
+ for(let k=0;k<16;k++){const a=k/16*6.2832,dx=x+Math.cos(a)*5,dy=y+Math.sin(a)*5;
+  if(!land(dx,dy)&&LD[(y*N+x)]&&nearCoast(x,y)){ports.push({x,y,dx,dy,a,name:names[ports.length]});break}}
+}
+function nearCoast(x,y){for(let a=0;a<6.28;a+=.4)for(let r=1;r<4;r++)if(!land(x+Math.cos(a)*r,y+Math.sin(a)*r))return true;return false}
+// ---- state
+const P=ports[0]||{dx:N/2,dy:N/2,a:0};
+const S={x:P.dx,y:P.dy,a:P.a,v:0,lvl:0,tgt:-1,turn:0,toast:'',tt:0,near:-1,map:false};
+const npcs=[];while(npcs.length<9){const x=Math.random()*N,y=Math.random()*N;if(!land(x,y)&&COL[(y|0)*N+(x|0)]<0xff800000+0xffffff)npcs.push({x,y,a:Math.random()*6.28,v:.12+Math.random()*.15})}
+const say=t=>{S.toast=t;S.tt=150;sfx(660,.08,'sine')};
+// ---- canvases
+const base=document.getElementById('base').getContext('2d'),ov=document.getElementById('ov').getContext('2d');
+const img=base.createImageData(W,W),px=new Uint32Array(img.data.buffer);
+const mapCv=document.createElement('canvas');mapCv.width=mapCv.height=N;
+{const m=mapCv.getContext('2d'),im=m.createImageData(N,N);new Uint32Array(im.data.buffer).set(COL);m.putImageData(im,0,0)}
+const FR=185,FG=215,FB=238,fog=new Float32Array(W);
+for(let y=HZ;y<W;y++){const d=K/(y-HZ+1);fog[y]=Math.min(1,Math.pow(d/170,1.6))}
+let tick=0;
+function render(){
+ const fx=Math.cos(S.a),fy=Math.sin(S.a),rx=-fy,ry=fx,cx=S.x-fx*14,cy=S.y-fy*14;
+ for(let y=0;y<HZ;y++){const t=y/HZ,c=pack(70+(FR-70)*t|0,120+(FG-120)*t|0,200+(FB-200)*t|0);for(let x=0;x<W;x++)px[y*W+x]=c}
+ for(let y=HZ;y<W;y++){
+  const dist=K/(y-HZ+1),t=fog[y],sx=rx*dist/F,sy=ry*dist/F;
+  let wx=cx+fx*dist-W/2*sx,wy=cy+fy*dist-W/2*sy;
+  for(let x=0;x<W;x++,wx+=sx,wy+=sy){
+   const ix=Math.floor(wx),iy=Math.floor(wy);let r,g,b;
+   if(ix<0||iy<0||ix>=N||iy>=N){r=10;g=35;b=110}
+   else{const i=iy*N+ix,c=COL[i];r=c&255;g=(c>>8)&255;b=(c>>16)&255;
+    if(!LD[i]&&!C.on){const s=(((ix*3+iy*7+(tick>>2))&3)-1.5)*5;r+=s;g+=s;b+=s}}
+   px[y*W+x]=pack(r+(FR-r)*t|0,g+(FG-g)*t|0,b+(FB-b)*t|0)|0;
+  }}
+ base.putImageData(img,0,0);
+ // sprites
+ const L=[];
+ const proj=(x,y)=>{const rx0=x-cx,ry0=y-cy,z=rx0*fx+ry0*fy;if(z<3)return null;return{sx:(W/2+F*(rx0*rx+ry0*ry)/z)*2,sy:(HZ+K/z)*2,z}};
+ if(C.on)C.sprites.forEach(o=>{const q=proj(o.x,o.y);if(q&&q.z<200)L.push({q,e:o.e,s:o.s,l:o.l})});if(!C.on)ports.forEach((p,i)=>{const q=proj(p.x,p.y);if(q&&q.z<200)L.push({q,e:'castle',s:14,l:p.name,t:i===S.tgt})});
+ if(!C.on)npcs.forEach(n=>{const q=proj(n.x,n.y);if(q&&q.z<160)L.push({q,e:'npc',s:4.5})});if(!C.on)pirates.forEach(p=>{const q=proj(p.x,p.y);if(q&&q.z<160)L.push({q,e:'pirate',s:5.5,l:'☠海盜',red:1})});
+ L.push({q:proj(S.x,S.y),e:C.on?'car':SH[G.ship].e,s:C.on?4:6,me:1});
+ L.sort((a,b)=>b.q.z-a.q.z);
+ ov.clearRect(0,0,480,480);ov.imageSmoothingEnabled=true;ov.imageSmoothingQuality='high';ov.textAlign='center';ov.textBaseline='bottom';
+ for(const o of L){const q=o.q,px_=Math.max(8,Math.min(170,F*o.s/q.z*2)),fa=1-Math.min(.75,Math.pow(q.z/190,1.5));
+  ov.save();ov.globalAlpha=fa;ov.translate(q.sx,q.sy);
+  if(o.me){ov.fillStyle='rgba(255,255,255,.55)';ov.beginPath();ov.ellipse(0,0,px_*.5,px_*.14,0,0,7);ov.fill();ov.rotate(S.turn*.12);ov.translate(0,Math.sin(tick/20)*2)}
+  else if(!o.l){ov.fillStyle='rgba(255,255,255,.35)';ov.beginPath();ov.ellipse(0,0,px_*.4,px_*.1,0,0,7);ov.fill()}
+  const v=SPR[o.e];if(SOK){const w=px_*1.1;ov.drawImage(sheet,v[0]*160,v[1]*160,160,160,-w/2,px_*.15-w,w,w)}else{ov.font=px_+'px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';ov.fillText(v[2],0,px_*.15)}
+  if(o.l&&q.z<120){ov.font='bold 18px sans-serif';ov.lineWidth=4;ov.strokeStyle='#000';ov.fillStyle=o.t?'#ffd54a':o.red?'#ff6b6b':'#fff';ov.textBaseline='top';ov.strokeText(o.l,0,px_*.2);ov.fillText(o.l,0,px_*.2)}
+  ov.restore()}
+ // HUD
+ ov.textAlign='left';ov.textBaseline='top';ov.font='bold 18px sans-serif';ov.lineWidth=4;ov.strokeStyle='#000';ov.fillStyle='#fff';
+ const deg=(Math.round(S.a*57.3+90)%360+360)%360,hud='航向 '+deg+'°  風帆 '+S.lvl+'/3'+(S.tgt>=0?'  → '+ports[S.tgt].name:'');
+ ov.strokeText(hud,10,10);ov.fillText(hud,10,10);const h2='💰'+G.gold+' 🍖'+G.food+' 👥'+G.crew+' 🛡️'+G.hull+' 第'+G.day+'日';ov.strokeText(h2,10,34);ov.fillText(h2,10,34);const ob=G.main<MQ.length?'🎯 '+MQ[G.main].t+'：'+MQ[G.main].d:'🎯 主線通關！';ov.font='bold 14px sans-serif';ov.strokeText(ob,10,58);ov.fillText(ob,10,58);ov.font='bold 18px sans-serif';
+ if(S.tt>0){ov.textAlign='center';ov.font='bold 26px sans-serif';ov.strokeText(S.toast,240,60);ov.fillText(S.toast,240,60)}
+ // minimap
+ const big=S.map,ms=big?440:110,mx=big?20:360,my=big?20:44;if(C.on){cityMini(mx,my,ms,big);return}
+ ov.globalAlpha=big?.95:.85;ov.imageSmoothingEnabled=false;ov.drawImage(mapCv,mx,my,ms,ms);ov.globalAlpha=1;
+ ov.strokeStyle='#e8dcc0';ov.lineWidth=2;ov.strokeRect(mx,my,ms,ms);
+ const k=ms/N;ports.forEach((p,i)=>{ov.fillStyle=i===S.tgt?'#ffd54a':'#e33';ov.beginPath();ov.arc(mx+p.x*k,my+p.y*k,big?5:3,0,7);ov.fill();
+  if(big){ov.font='bold 15px sans-serif';ov.fillStyle='#fff';ov.strokeStyle='#000';ov.lineWidth=3;ov.textAlign='left';ov.strokeText(p.name,mx+p.x*k+7,my+p.y*k-8);ov.fillText(p.name,mx+p.x*k+7,my+p.y*k-8)}});
+ ov.save();ov.translate(mx+S.x*k,my+S.y*k);ov.rotate(S.a);ov.fillStyle='#fff';ov.strokeStyle='#000';ov.lineWidth=1.5;ov.beginPath();ov.moveTo(7,0);ov.lineTo(-5,4);ov.lineTo(-5,-4);ov.closePath();ov.fill();ov.stroke();ov.restore();
+}
+// ---- control
+const K_={l:0,r:0};
+const clear=(x,y,a)=>{for(let r=3;r<=15;r+=3)if(land(x+Math.cos(a)*r,y+Math.sin(a)*r))return false;return true};
+function update(){
+ if(G.pause)return;if(C.on){cityUpdate();return}tick++;let turn=K_.r-K_.l;
+ if(S.tgt>=0){const p=ports[S.tgt],dx=p.dx-S.x,dy=p.dy-S.y,d=Math.hypot(dx,dy);
+  if(d<10){const ti=S.tgt;S.tgt=-1;S.lvl=0;say('抵達 '+p.name+'！');openPort(ti)}
+  else{const want=Math.atan2(dy,dx);let best=null;
+   for(let o=0;o<=180&&best===null;o+=15)for(const sg of o?[1,-1]:[1]){const a=want+sg*o*Math.PI/180;if(clear(S.x,S.y,a)){best=a;break}}
+   if(best===null)best=S.a+1;let df=Math.atan2(Math.sin(best-S.a),Math.cos(best-S.a));turn=Math.max(-1,Math.min(1,df*3));S.lvl=Math.max(S.lvl,2)}}
+ S.turn+=(turn-S.turn)*.15;S.a+=S.turn*.035;
+ const tv=[0,.2,.45,.8][S.lvl]*(.85+.5*G.sailors/Math.max(1,G.crew))*SH[G.ship].v*(hasO('nav')?1.1:1);S.v+=(tv-S.v)*.05;
+ const nx=S.x+Math.cos(S.a)*S.v,ny=S.y+Math.sin(S.a)*S.v;
+ if(land(nx,ny)){if(S.v>.1)say('擱淺！請轉向');S.v=0;S.lvl=0;S.tgt=-1}else{S.x=nx;S.y=ny}
+ extra();for(const n of npcs){const x=n.x+Math.cos(n.a)*n.v,y=n.y+Math.sin(n.a)*n.v;if(land(x,y)||!clear(n.x,n.y,n.a))n.a+=1.6+Math.random();else{n.x=x;n.y=y}}
+ const ni=ports.findIndex(p=>Math.hypot(p.dx-S.x,p.dy-S.y)<14);if(ni>=0&&ni!==S.near)say('靠近港口：'+ports[ni].name);S.near=ni;
+ if(S.tt>0)S.tt--;
+}
+function loop(){update();render();if(++FC%30===0)check();if(FC%600===0)save();requestAnimationFrame(loop)}
+// input
+const hold=(id,f)=>{const b=document.getElementById(id);b.onpointerdown=e=>{e.preventDefault();f(1)};['pointerup','pointerleave','pointercancel'].forEach(t=>b['on'+t]=()=>f(0))};
+hold('bl',v=>{K_.l=v;if(v)S.tgt=-1});hold('br',v=>{K_.r=v;if(v)S.tgt=-1});
+document.getElementById('bu').onclick=()=>S.lvl=Math.min(3,S.lvl+1);
+document.getElementById('bd').onclick=()=>{S.lvl=Math.max(0,S.lvl-1);S.tgt=-1};
+document.getElementById('mapBtn').onclick=e=>{S.map=!S.map;e.target.classList.toggle('on',S.map)};
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+ if(k==='arrowleft'||k==='a'){K_.l=1;S.tgt=-1}if(k==='arrowright'||k==='d'){K_.r=1;S.tgt=-1}
+ if(k==='arrowup'||k==='w')S.lvl=Math.min(3,S.lvl+1);if(k==='arrowdown'||k==='s'){S.lvl=Math.max(0,S.lvl-1);S.tgt=-1}
+ if(k==='m')document.getElementById('mapBtn').click();if(k.startsWith('arrow'))e.preventDefault()});
+addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')K_.l=0;if(k==='arrowright'||k==='d')K_.r=0});
+const chips=document.getElementById('chips');
+ports.forEach((p,i)=>{const b=document.createElement('button');b.innerHTML=ico('anchor',16)+' '+p.name;b.onclick=()=>{S.tgt=i;S.lvl=2;say('自動航行 → '+p.name)};chips.appendChild(b)});
+/* ===== 經濟 / 任務 / 戰鬥 ===== */
+const GOODS=[['🌶️','香料',60],['🧵','絲綢',90],['🍵','茶葉',45],['🏺','瓷器',120],['🍷','葡萄酒',70],['💎','寶石',200]];
+const G={gold:500,food:60,ammo:20,hull:100,crew:10,gun:1,day:1,xp:0,lv:1,pause:0,gunners:3,sailors:3,cargo:{},quests:[],taken:{},dayT:0,kills:0,port:-1,tab:'trade',battle:null,msg:'',panel:null};
+const maxHull=()=>100+G.lv*10+SH[G.ship].h,CAP=()=>40+G.lv*5+SH[G.ship].c,MAXC=30;
+const used=()=>Object.values(G.cargo).reduce((a,b)=>a+b,0)+G.quests.reduce((a,q)=>a+q.qty,0);
+const price=(i,j)=>Math.round(GOODS[j][2]*(.6+hs(i*7+j,99)*.9)*(1+.12*Math.sin(G.day/4+i*3+j)));
+const modal=document.createElement('div');modal.className='modal';document.querySelector('.stage').appendChild(modal);
+const show=h=>{modal.innerHTML=h;modal.style.display='block';G.pause=1};
+const closeP=()=>{G.panel=null;G.pause=0;modal.style.display='none'};
+const gain=x=>{sfx(520,.06,'sine');G.xp+=x;while(G.xp>=G.lv*100){G.xp-=G.lv*100;G.lv++;G.hull=maxHull();say('升級！Lv.'+G.lv)}};
+const fixCrew=()=>{G.crew=Math.max(1,Math.min(MAXC,G.crew));G.gunners=Math.min(G.gunners,G.crew);G.sailors=Math.min(G.sailors,G.crew-G.gunners)};
+const head=t=>`<div class="row"><b>${t}</b><span>💰${G.gold} 📦${used()}/${CAP()}</span></div>`;
+const qFor=i=>[0,1,2].map(q=>{const b=Math.floor(G.day/10),key=i+':'+q+':'+b;if(G.taken[key])return null;const r=k=>hs(i*31+q*7+b,k),d=(i+1+Math.floor(r(1)*(ports.length-1)))%ports.length,qty=5+Math.floor(r(2)*10),j=Math.floor(r(3)*GOODS.length),dist=Math.hypot(ports[d].x-ports[i].x,ports[d].y-ports[i].y);return{key,from:i,to:d,qty,j,reward:Math.round(dist*qty*.5+120),due:G.day+Math.ceil(dist/60*1.6)+2}}).filter(Boolean);
+function openPort(i){if(i<0||G.battle)return;G.port=i;G.st.ports[i]=1;G.panel='port';S.lvl=0;S.v=0;const m=[];G.quests=G.quests.filter(q=>{if(q.to!==i)return true;const r=Math.round(q.reward*(G.day>q.due?.5:1));G.gold+=r;G.st.q++;gain(30);m.push('完成運送任務 +'+r+'金'+(G.day>q.due?'（逾期半價）':''));return false});if(G.gold<30&&used()===0&&G.day-(G.relief||-99)>=10){G.gold+=150;G.relief=G.day;m.push('商會救濟金 +150')}G.msg=m.join(' ');save();renderPort()}
+function renderPort(){const i=G.port,T=[['trade','貿易'],['supply','補給'],['tavern','酒館'],['quest','任務'],['yard','船廠']];let b='';
+ if(G.tab==='trade')b=GOODS.map((g,j)=>`<div class="row"><span>${g[0]}${g[1]} <b>${price(i,j)}</b>金 ×${G.cargo[g[1]]||0}</span><span><button onclick="buy(${j},1)">買1</button><button onclick="buy(${j},5)">買5</button><button onclick="sell(${j},1)">賣1</button><button onclick="sell(${j},999)">全賣</button></span></div>`).join('')+'<div class="hint">賣出為市價9折；各港價差即利潤，價格會隨日數波動。</div>';
+ else if(G.tab==='supply')b=`<div class="row"><span>🍖糧食 ${G.food}（2金）</span><span><button onclick="sup('f',10)">+10</button><button onclick="sup('f',30)">+30</button></span></div><div class="row"><span>💣砲彈 ${G.ammo}（5金）</span><span><button onclick="sup('a',10)">+10</button><button onclick="sup('a',30)">+30</button></span></div><div class="row"><span>🛡️船體 ${G.hull}/${maxHull()}（3金/點）</span><span><button onclick="sup('h',0)">修滿</button></span></div><div class="row"><span>🔫火砲 Lv.${G.gun}</span><span><button onclick="sup('g',0)">升級 ${300*G.gun}金</button></span></div>`;
+ else if(G.tab==='tavern')b=`<div class="row"><span>👥船員 ${G.crew}/${MAXC}（40金/人）</span><span><button onclick="recruit(1)">招1</button><button onclick="recruit(5)">招5</button></span></div><div class="row"><span>🍺打聽情報（20金）</span><span><button onclick="rumor()">請客</button></span></div>${offHTML()}`;
+ else if(G.tab==='yard')b=yardHTML();
+ else b=qFor(i).map(q=>`<div class="row"><span>${GOODS[q.j][0]}${q.qty}箱${GOODS[q.j][1]} → <b>${ports[q.to].name}</b><br>期限第${q.due}日 賞金${q.reward}</span><button onclick="take('${q.key}')">接受</button></div>`).join('')||'<div class="hint">目前沒有委託。</div>';
+ show(head(ico('anchor',18)+' '+ports[i].name)+`<div class="msg">${G.msg}</div><div class="tabs">${T.map(t=>`<button class="${t[0]===G.tab?'on':''}" onclick="G.tab='${t[0]}';G.msg='';renderPort()">${t[1]}</button>`).join('')}</div>`+b+'<div class="row"><span></span><button onclick="closeP();enterCity(G.port)">🏙️ 探索城市</button><button onclick="closeP()">⛵ 出港</button></div>')}
+const flash=t=>{G.msg=t;renderPort()};
+const buy=(j,n)=>{const p=Math.round(price(G.port,j)*(hasO('trader')?.92:1));n=Math.min(n,Math.floor(G.gold/p),CAP()-used());if(n<=0)return flash('金幣或艙位不足');G.gold-=p*n;const g=GOODS[j][1];G.cargo[g]=(G.cargo[g]||0)+n;G.msg='買入 '+n+' '+g;renderPort()};
+const sell=(j,n)=>{const g=GOODS[j][1],h=G.cargo[g]||0;n=Math.min(n,h);if(!n)return flash('沒有貨物可賣');const r=Math.floor(price(G.port,j)*.9)*n;G.gold+=r;G.cargo[g]=h-n;G.st.trades++;gain(Math.ceil(n/3));G.msg='賣出 '+n+' '+g+' +'+r+'金';renderPort()};
+const sup=(t,n)=>{if(t==='f'||t==='a'){const c=t==='f'?2:5;n=Math.min(n,Math.floor(G.gold/c));if(n<=0)return flash('金幣不足');G.gold-=n*c;t==='f'?G.food+=n:G.ammo+=n}
+ else if(t==='h'){const need=Math.min(maxHull()-G.hull,Math.floor(G.gold/3));if(need<=0)return flash('無需修理或金幣不足');G.gold-=need*3;G.hull+=need}
+ else{const c=300*G.gun;if(G.gold<c)return flash('金幣不足');G.gold-=c;G.gun++}renderPort()};
+const recruit=n=>{n=Math.min(n,MAXC-G.crew,Math.floor(G.gold/40));if(n<=0)return flash('人數已滿或金幣不足');G.gold-=n*40;G.crew+=n;flash('招募 '+n+' 名水手')};
+const rumor=()=>{if(G.gold<20)return flash('金幣不足');G.gold-=20;const j=Math.floor(Math.random()*GOODS.length);let bk=0,bp=0;ports.forEach((_,k)=>{const p=price(k,j);if(p>bp){bp=p;bk=k}});flash(`酒客說：${ports[bk].name}的${GOODS[j][1]}賣到 ${bp} 金，這裡只要 ${price(G.port,j)} 金。`)};
+const take=key=>{const q=qFor(G.port).find(x=>x.key===key);if(!q)return;if(used()+q.qty>CAP())return flash('艙位不足');G.taken[key]=1;G.quests.push(q);flash('接下委託，記得在期限內抵達 '+ports[q.to].name)};
+function openInfo(k){if(G.battle||G.panel==='port')return;G.panel=k;let b='';
+ if(k==='info')b=`<div class="row"><span>船長等級</span><b>Lv.${G.lv}（經驗 ${G.xp}/${G.lv*100}）</b></div><div class="row"><span>航行日數</span><b>第${G.day}日</b></div><div class="row"><span>糧食</span><b>${G.food}（約撐 ${Math.floor(G.food/Math.ceil(G.crew/5))} 日）</b></div><div class="row"><span>船體 / 砲彈 / 火砲</span><b>${G.hull}/${maxHull()} · ${G.ammo} · Lv.${G.gun}</b></div><div class="row"><span>擊沉海盜</span><b>${G.kills}</b></div>`;
+ else if(k==='deck')b=head(ico('chest',18)+' 貨艙')+(GOODS.map(g=>G.cargo[g[1]]?`<div class="row"><span>${g[0]}${g[1]}</span><b>${G.cargo[g[1]]}</b></div>`:'').join('')||'<div class="hint">貨艙是空的。</div>')+'<b>📜 進行中任務</b>'+(G.quests.map(q=>`<div class="row"><span>${GOODS[q.j][0]}${q.qty}箱 → ${ports[q.to].name}</span><b>第${q.due}日前</b></div>`).join('')||'<div class="hint">沒有任務。</div>');
+ else b=`<div class="row"><span>🔫砲手 ${G.gunners}（提高傷害）</span><span><button onclick="adj('gunners',-1)">−</button><button onclick="adj('gunners',1)">＋</button></span></div><div class="row"><span>⛵水手 ${G.sailors}（提高航速）</span><span><button onclick="adj('sailors',-1)">−</button><button onclick="adj('sailors',1)">＋</button></span></div><div class="row"><span>🔧維修 ${Math.max(0,G.crew-G.gunners-G.sailors)}（每日修船）</span></div>`;
+ show(head({info:'📊 資訊',deck:'🗂️ 甲板',crew:'👥 分配水手'}[k])+b+'<div class="row"><span></span><button onclick="closeP()">關閉</button></div>')}
+const adj=(k,d)=>{G[k]=Math.max(0,G[k]+d);fixCrew();openInfo.call(0,'crew');};
+const _oi=openInfo;openInfo=function(k){G.panel=null;_oi(k)};
+// 海盜
+const pirates=[];
+const spawnP=()=>{for(let t=0;t<200;t++){const x=Math.random()*N,y=Math.random()*N;if(!land(x,y)&&Math.hypot(x-S.x,y-S.y)>120){pirates.push({x,y,a:Math.random()*6.28,cd:0});return}}};
+for(let i=0;i<5;i++)spawnP();
+const freeDir=(x,y,w)=>{for(let o=0;o<=180;o+=15)for(const sg of o?[1,-1]:[1]){const a=w+sg*o*Math.PI/180;if(clear(x,y,a))return a}return w+1};
+function newDay(){G.day++;rollEvent();G.food-=Math.ceil(G.crew/5*(hasO('cook')?.75:1));if(G.food>0&&G.food<=Math.ceil(G.crew/5)*3)say('⚠️ 糧食不足，請盡快補給');if(G.food<0){G.food=0;G.crew--;say('斷糧！有船員逃亡');fixCrew()}
+ G.hull=Math.min(maxHull(),G.hull+Math.floor(Math.max(0,G.crew-G.gunners-G.sailors)/3)+(hasO('medic')?3:0));
+ G.quests=G.quests.filter(q=>{if(G.day>q.due+5){say('任務逾期失敗');return false}return true})}
+function extra(){G.dockEl=G.dockEl||document.getElementById('dock');G.dockEl.disabled=S.near<0;
+ G.dayT+=S.v;G.st.dist+=S.v;if(G.dayT>=60){G.dayT-=60;newDay()}
+ if(pirates.length<5&&tick%600===0)spawnP();
+ for(const p of pirates){const dx=S.x-p.x,dy=S.y-p.y,d=Math.hypot(dx,dy);if(p.cd>0)p.cd--;if(tick%240===0)p.a+=Math.random()*2-1;
+  let w=p.a,v=.14;if(d<90&&p.cd<=0){w=Math.atan2(dy,dx);v=.38}
+  const a=freeDir(p.x,p.y,w);p.a+=Math.atan2(Math.sin(a-p.a),Math.cos(a-p.a))*.1;
+  const x=p.x+Math.cos(p.a)*v,y=p.y+Math.sin(p.a)*v;if(!land(x,y)){p.x=x;p.y=y}
+  if(d<13&&p.cd<=0&&!G.pause){startBattle(p);break}}}
+function startBattle(p){const boss=(G.kills+1)%5===0,lv=1+Math.floor(G.lv/2)+Math.floor(Math.random()*2)+(boss?3:0),h=(50+lv*25)*(boss?2:1);G.battle={p,hull:h,max:h,lv,boss,log:[boss?'☠️ 海盜王 Lv.'+lv+' 現身！':'⚠️ 遭遇海盜船 Lv.'+lv+'！']};G.panel='battle';renderBattle()}
+function renderBattle(){const e=G.battle;show(`<div class="row"><b>⚔️ 海戰</b><span>回合戰鬥</span></div><div class="bar">🏴‍☠️ 敵船 ${e.hull}/${e.max}</div><div class="bar">⛵ 我方 🛡️${G.hull}/${maxHull()} 💣${G.ammo} 👥${G.crew}</div><div class="tabs"><button onclick="act('fire')">💥 砲擊</button><button onclick="act('board')">🗡️ 接舷</button><button onclick="act('burn')">🔥 火攻</button><button onclick="act('flee')">💨 撤退</button></div>`+e.log.slice(-6).map(l=>`<div class="bar">${l}</div>`).join(''))}
+function act(k){const e=G.battle,L=e.log;sfx(k==='fire'?90:k==='burn'?140:220,.18,'sawtooth');try{navigator.vibrate&&navigator.vibrate(40)}catch(_){}
+ if(k==='fire'){if(G.ammo<2)L.push('砲彈不足！');else{G.ammo-=2;const d=Math.round((8+Math.random()*8)*(1+G.gunners*.12)*(1+G.gun*.15)*(hasO('gun')?1.2:1)*(G.ship===3?1.3:1));e.hull-=d;L.push('💥 砲擊命中，造成 '+d+' 傷害')}}
+ else if(k==='burn'){if(G.ammo<3)L.push('砲彈不足！');else{G.ammo-=3;e.burn=3;L.push('🔥 火攻！敵船起火')}}
+ else if(k==='board'){if(G.crew<5)L.push('人手不足，無法接舷');else if(Math.random()<.45+G.crew/70){const l=1+Math.floor(Math.random()*3);G.crew-=l;fixCrew();e.hull=0;L.push('🗡️ 接舷成功！損失 '+l+' 人')}else{const l=2+Math.floor(Math.random()*3);G.crew-=l;G.hull-=10;fixCrew();L.push('接舷失敗，損失 '+l+' 人')}}
+ else if(Math.random()<.35+S.lvl*.1+G.sailors*.02){e.p.cd=500;e.p.a+=3.1;L.push('成功脫離！');G.battle=null;closeP();say('成功逃離海盜');return}else L.push('撤退失敗！');
+ if(e.burn>0&&k!=='flee'){e.hull-=6;e.burn--;L.push('🔥 火勢蔓延 -6')}
+ if(e.hull<=0){const g=(80+e.lv*60+Math.floor(Math.random()*60))*(e.boss?3:1),j=Math.floor(Math.random()*GOODS.length),q=Math.min(2+Math.floor(Math.random()*5),CAP()-used());G.gold+=g;if(q>0)G.cargo[GOODS[j][1]]=(G.cargo[GOODS[j][1]]||0)+q;gain(30+e.lv*10);G.kills++;pirates.splice(pirates.indexOf(e.p),1);G.battle=null;closeP();say('擊沉海盜！+'+g+'金'+(q>0?' 戰利品 '+GOODS[j][1]+'×'+q:''));return}
+ const d=Math.round(5+Math.random()*7+e.lv*1.5);G.hull-=d;L.push('🏴‍☠️ 敵方還擊，船體 -'+d);
+ if(G.hull<=0){let b=0,bd=1e9;ports.forEach((p,i)=>{const d=Math.hypot(p.dx-S.x,p.dy-S.y);if(d<bd){bd=d;b=i}});S.x=ports[b].dx;S.y=ports[b].dy;S.v=0;S.lvl=0;G.hull=40;G.gold=Math.floor(G.gold/2);G.cargo={};G.quests=[];e.p.cd=500;G.battle=null;closeP();say('戰敗！被救到 '+ports[b].name+'，損失半數金幣與貨物');return}
+ renderBattle()}
+addEventListener('keydown',e=>{if(e.key.toLowerCase()==='e'&&!G.pause)dockAct()});
+/* ===== 探索城市（陸地模式，沿用同一套 2.5D 畫面）===== */
+const AT=[['museum','博物館','參觀異國藏品，增廣見聞（+25 經驗）'],['shrine','神殿','捐獻 20 金祈福，修復船體 20 點'],['tent','市集','花 60 金買入 3 箱當地特產'],['castle','領主城堡','拜見領主，獲贈 150 金'],['lighthouse','燈塔','登高眺望，得知最近海盜的距離'],['fountain','噴泉廣場','休息補給，糧食 +10'],['anchor','港口','回到港口，準備出航（只有在港口才能出航）']];
+const C={on:0,near:-1,last:-1,attr:[],sprites:[],id:0,sea:null,cv:null,COL:null,LD:null};G.vis={};
+function genCity(i){const M=160,cc=new Uint32Array(M*M),ll=new Uint8Array(M*M),kd=new Uint8Array(M*M),sp=[],roofs=[[178,80,60],[70,90,150],[190,160,90],[120,70,110]];
+ for(let y=0;y<M;y++)for(let x=0;x<M;x++){const k=y*M+x,d=Math.hypot(x-80,y-80),n=vn(x/12+i*9,y/12)*14;let c;
+  if(d>58+n){ll[k]=1;const t=Math.min(1,(d-58-n)/20);c=pack(70-45*t|0,140-100*t|0,195-80*t|0)}
+  else if(d>54+n)c=pack(214,190+hs(x,y)*14|0,130);
+  else if(x%16<5||y%16<5||d<14){const g=hs(x,y)*25;c=pack(150+g|0,145+g|0,135+g|0)}
+  else{const gx=x>>4,gy=y>>4;if(hs(gx+i*17,gy)<.72){ll[k]=1;kd[k]=1;const r=roofs[Math.floor(hs(gx,gy+i)*4)],g=hs(x,y)*12;c=pack(r[0]+g|0,r[1]+g|0,r[2]+g|0)}else{kd[k]=2;c=pack(70,140+hs(x,y)*30|0,60)}}
+  cc[k]=c}
+ for(let gy=0;gy<10;gy++)for(let gx=0;gx<10;gx++){const x=gx*16+10,y=gy*16+10,k=y*M+x;if(kd[k]===1)sp.push({x,y,e:['house0','house1','house2','house3'][(gx*3+gy)%4],s:10});else if(kd[k]===2)sp.push({x,y,e:'tree',s:6})}
+ const cand=[];for(let gy=1;gy<9;gy++)for(let gx=1;gx<9;gx++){const x=gx*16+2,y=gy*16+2;if(Math.hypot(x-80,y-80)<50)cand.push([hs(gx+i,gy*3),x,y])}
+ cand.sort((a,b)=>a[0]-b[0]);C.attr=cand.slice(0,6).map((c,k)=>({x:c[1],y:c[2],k}));{const hx=(3+Math.floor(hs(i,5)*4))*16+2,sg=hs(i,6)<.5?-1:1;let hy=80;while(Math.hypot(hx-80,hy-80)<51)hy+=sg;C.attr.push({x:hx,y:hy-sg*2,k:6})}
+ C.attr.forEach(a=>sp.push({x:a.x,y:a.y,e:AT[a.k][0],s:14,l:AT[a.k][1]}));
+ let bt=0;for(let t=0;t<80&&bt<4;t++){const x=Math.random()*M|0,y=Math.random()*M|0,k=y*M+x;if(ll[k]&&!kd[k]&&Math.hypot(x-80,y-80)<75&&Math.hypot(x-80,y-80)>62){sp.push({x,y,e:'boat',s:6});bt++}}
+ C.sprites=sp;C.COL=cc;C.LD=ll;const cv=document.createElement('canvas');cv.width=cv.height=M;const m=cv.getContext('2d'),im=m.createImageData(M,M);new Uint32Array(im.data.buffer).set(cc);m.putImageData(im,0,0);C.cv=cv}
+function enterCity(i){if(i==null||i<0){say('請先靠近港口');return}if(G.pause||G.battle)return;C.sea={N,COL,LD,x:S.x,y:S.y,a:S.a,near:S.near};genCity(i);N=160;COL=C.COL;LD=C.LD;S.x=82;S.y=82;S.a=-Math.PI/2;S.v=0;S.lvl=0;S.near=-1;C.on=1;C.id=i;C.near=-1;C.last=-1;C.path=null;cityUI(1);document.getElementById('cityBtn').classList.add('on');say('抵達 '+ports[i].name+'！探索景點吧');}
+function leaveCity(){const s=C.sea;N=s.N;COL=s.COL;LD=s.LD;S.x=s.x;S.y=s.y;S.a=s.a;S.near=s.near;S.v=0;S.lvl=0;C.on=0;C.path=null;cityUI(0);const b=document.getElementById('dock');b.innerHTML=ico('anchor',16)+' 靠港';b.dataset.m='';document.getElementById('cityBtn').classList.remove('on');say('回到海上')}
+const toggleCity=()=>{if(G.pause||G.battle)return;if(!C.on)enterCity(S.near);else if(C.near>=0&&C.attr[C.near].k===6)leaveCity();else say('請先回到港口才能出航（點下方「⚓ 港口」）')};
+const dockAct=()=>C.on?(C.near>=0&&visit(C.near)):(S.near>=0&&openPort(S.near));
+function cityUpdate(){tick++;let t=K_.r-K_.l;if(t)C.path=null;
+ if(C.path){const w=C.path[0];if(!w){C.path=null;S.lvl=0;S.v=0;visit(C.dest);return}const dx=w[0]-S.x,dy=w[1]-S.y;if(Math.hypot(dx,dy)<2.5)C.path.shift();else{const want=Math.atan2(dy,dx),df=Math.atan2(Math.sin(want-S.a),Math.cos(want-S.a));t=Math.max(-1,Math.min(1,df*3));S.lvl=Math.abs(df)>.6?1:2}}
+ S.turn+=(t-S.turn)*.25;S.a+=S.turn*(C.path?.09:.06);S.v+=([0,.2,.4,.7][S.lvl]-S.v)*.12;
+ const nx=S.x+Math.cos(S.a)*S.v,ny=S.y+Math.sin(S.a)*S.v;if(land(nx,ny))S.v=0;else{S.x=nx;S.y=ny}
+ C.near=-1;C.attr.forEach((a,i)=>{if(Math.hypot(a.x-S.x,a.y-S.y)<9)C.near=i});
+ const b=document.getElementById('dock');b.disabled=C.near<0;if(b.dataset.m!=='c'){b.innerHTML=ico('museum',16)+' 參觀';b.dataset.m='c'}
+ if(C.near>=0&&C.near!==C.last)say('景點：'+AT[C.attr[C.near].k][1]);C.last=C.near;if(S.tt>0)S.tt--}
+function visit(i){const k=C.attr[i].k,t=AT[k],ok=k===6||!(G.vis[C.id+':'+k]>G.day-10);show(head(ico(t[0],20)+' '+t[1])+`<div class='msg'>${t[2]}</div><div class='row'><span>${ok?'':'（10 天內已造訪）'}</span><span><button ${ok?'':'disabled'} onclick='doAttr(${k})'>${k===6?'⛵ 出航':'參觀'}</button><button onclick='closeP()'>離開</button></span></div>`)}
+function doAttr(k){if(k===6){closeP();leaveCity();return}let m='';
+ if(k===0){gain(25);m='增廣見聞 +25 經驗'}
+ else if(k===1){if(G.gold<20)m='金幣不足';else{G.gold-=20;G.hull=Math.min(maxHull(),G.hull+20);m='祈福成功，船體 +20'}}
+ else if(k===2){const j=Math.floor(Math.random()*GOODS.length);if(G.gold<60||CAP()-used()<3)m='金幣或艙位不足';else{G.gold-=60;G.cargo[GOODS[j][1]]=(G.cargo[GOODS[j][1]]||0)+3;m='購得 '+GOODS[j][1]+'×3'}}
+ else if(k===3){G.gold+=150;m='獲贈 150 金'}
+ else if(k===4){let d=1e9;pirates.forEach(p=>d=Math.min(d,Math.hypot(p.x-C.sea.x,p.y-C.sea.y)));m='最近的海盜約在 '+Math.round(d)+' 格外'}
+ else{G.food+=10;m='糧食 +10'}
+ if(!/不足/.test(m)){G.vis[C.id+':'+k]=G.day;G.st.v++;G.st.seen[C.id+':'+k]=1}closeP();say(m)}
+const seaChips=Array.from(chips.children),hintEl=document.querySelector('.wrap > .hint'),hint0=hintEl.textContent;
+function cityUI(on){if(on){chips.replaceChildren(...C.attr.map((a,i)=>{const b=document.createElement('button');b.innerHTML=ico(AT[a.k][0],16)+' '+AT[a.k][1];b.onclick=()=>drive(i);return b}));hintEl.textContent='點景點名稱，汽車會自動沿道路駛往；也可用方向鍵手動駕駛。'}else{chips.replaceChildren(...seaChips);hintEl.textContent=hint0}document.getElementById('cityBtn').classList.toggle('on',!!on)}
+function drive(i){if(G.pause||!C.on)return;const a=C.attr[i],p=route(a.x,a.y);if(!p){say('找不到路線');return}C.path=p;C.dest=i;S.lvl=2;say('前往 '+AT[a.k][1])}
+function route(tx,ty){const M=160,Q=80,ok=(x,y)=>{if(x<1||y<1||x>=M-1||y>=M-1)return false;for(let j=-1;j<2;j++)for(let i=-1;i<2;i++)if(LD[(y+j)*M+x+i])return false;return true},nd=(a,b)=>a>=0&&b>=0&&a<Q&&b<Q&&ok(a*2+1,b*2+1);
+ const near=(x,y)=>{for(let r=0;r<6;r++)for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++)if(nd((x>>1)+i,(y>>1)+j))return[(x>>1)+i,(y>>1)+j];return null};
+ const s=near(S.x|0,S.y|0),g=near(tx,ty);if(!s||!g)return null;
+ const prev=new Int32Array(Q*Q).fill(-2),q=[s[1]*Q+s[0]];prev[q[0]]=-1;
+ for(let h=0;h<q.length;h++){const c=q[h],a=c%Q,b=c/Q|0;if(a===g[0]&&b===g[1])break;for(const[da,db]of[[1,0],[-1,0],[0,1],[0,-1]]){const na=a+da,nb=b+db;if(nd(na,nb)&&prev[nb*Q+na]===-2){prev[nb*Q+na]=c;q.push(nb*Q+na)}}}
+ const gi=g[1]*Q+g[0];if(prev[gi]===-2)return null;const p=[];for(let c=gi;c!==-1;c=prev[c])p.push([(c%Q)*2+1,(c/Q|0)*2+1]);return p.reverse()}
+function cityMini(mx,my,ms,big){const k=ms/160;ov.globalAlpha=.9;ov.imageSmoothingEnabled=false;ov.drawImage(C.cv,mx,my,ms,ms);ov.globalAlpha=1;ov.strokeStyle='#e8dcc0';ov.lineWidth=2;ov.strokeRect(mx,my,ms,ms);
+ C.attr.forEach(a=>{ov.fillStyle='#ffd54a';ov.beginPath();ov.arc(mx+a.x*k,my+a.y*k,big?5:3,0,7);ov.fill();if(big){ov.font='bold 15px sans-serif';ov.fillStyle='#fff';ov.strokeStyle='#000';ov.lineWidth=3;ov.textAlign='left';ov.strokeText(AT[a.k][1],mx+a.x*k+7,my+a.y*k-8);ov.fillText(AT[a.k][1],mx+a.x*k+7,my+a.y*k-8)}});
+ ov.save();ov.translate(mx+S.x*k,my+S.y*k);ov.rotate(S.a);ov.fillStyle='#fff';ov.strokeStyle='#000';ov.lineWidth=1.5;ov.beginPath();ov.moveTo(7,0);ov.lineTo(-5,4);ov.lineTo(-5,-4);ov.closePath();ov.fill();ov.stroke();ov.restore()}
+/* ===== 存檔 / 引導 / 主線 / 換船 / 副官 / 事件 / 每日 / 成就 / 音效 / 觸控 ===== */
+let FC=0,AC=null;const KEY='hb_save_v1';
+const sfx=(f,d=.1,ty='square')=>{if(G.mute)return;try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();o.type=ty;o.frequency.value=f;g.gain.value=.04;o.connect(g);g.connect(AC.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.stop(AC.currentTime+d)}catch(e){}};
+const SH=[{n:'小帆船',e:'ship0',h:0,c:0,v:1,p:0,d:'初始船'},{n:'商船',e:'ship1',h:40,c:35,v:.95,p:1500,d:'貨艙 +35、船體 +40'},{n:'快速帆船',e:'ship2',h:10,c:10,v:1.3,p:2000,d:'航速 +30%'},{n:'戰艦',e:'ship3',h:120,c:10,v:1,p:3500,d:'船體 +120、砲擊 +30%'}];
+const OFF=[{id:'gun',n:'艾琳',e:'👩‍✈️',r:'SR',d:'砲擊傷害 +20%',c:300},{id:'trader',n:'馬可',e:'🧑‍💼',r:'R',d:'買入價 -8%',c:200},{id:'nav',n:'卡洛斯',e:'🧭',r:'SR',d:'航速 +10%',c:250},{id:'medic',n:'莉娜',e:'👩‍⚕️',r:'R',d:'每日修船 +3',c:200},{id:'cook',n:'老湯姆',e:'👨‍🍳',r:'N',d:'糧食消耗 -25%',c:120}];
+Object.assign(G,{ship:0,off:[],st:{trades:0,dist:0,q:0,v:0,ports:{},seen:{}},main:0,daily:null,ach:{},tut:0,streak:0,mute:0});
+const hasO=id=>G.off.includes(id);
+const yardHTML=()=>SH.map((s,i)=>`<div class='row'><span>${ico(s.e,22)}${s.n}${i===G.ship?'（使用中）':''}<br><small>${s.d}</small></span>${i===G.ship||i===0?'':`<button onclick='buyShip(${i})'>${s.p}金</button>`}</div>`).join('')+"<div class='hint'>換船折抵舊船 50% 價值，並補滿船體。</div>";
+const buyShip=i=>{const cost=SH[i].p-Math.floor(SH[G.ship].p*.5);if(G.gold<cost)return flash('金幣不足');if(used()>40+G.lv*5+SH[i].c)return flash('貨物超過新船艙位');G.gold-=cost;G.ship=i;G.hull=maxHull();flash('換船成功：'+SH[i].n)};
+const offHTML=()=>{const b=Math.floor(G.day/10),list=[0,1].map(k=>OFF[(G.port+k*2+b)%OFF.length]).filter((o,i,a)=>a.indexOf(o)===i&&!hasO(o.id));return `<b>副官（${G.off.length}/3）</b>`+G.off.map(id=>{const o=OFF.find(x=>x.id===id);return `<div class='row'><span>${o.e}${o.n}[${o.r}] ${o.d}</span><b>在船</b></div>`}).join('')+list.map(o=>`<div class='row'><span>${o.e}${o.n}[${o.r}]<br><small>${o.d}</small></span><button onclick='hire(${OFF.indexOf(o)})'>${o.c}金</button></div>`).join('')};
+const hire=k=>{const o=OFF[k];if(G.off.length>=3)return flash('副官已滿');if(G.gold<o.c)return flash('金幣不足');G.gold-=o.c;G.off.push(o.id);flash('招募 '+o.n)};
+function rollEvent(){if(Math.random()>.35)return;const k=Math.floor(Math.random()*4);
+ if(k===0){const d=10+Math.floor(Math.random()*11);G.hull=Math.max(1,G.hull-d);G.food=Math.max(0,G.food-5);say('⛈️ 遭遇風暴！船體 -'+d+'，糧食 -5')}
+ else if(k===1){const j=Math.floor(Math.random()*GOODS.length),q=Math.min(2+Math.floor(Math.random()*3),CAP()-used());if(q>0){G.cargo[GOODS[j][1]]=(G.cargo[GOODS[j][1]]||0)+q;say('📦 撈到漂流貨物：'+GOODS[j][1]+'×'+q)}}
+ else if(k===2){const g=100+Math.floor(Math.random()*200);G.gold+=g;say('🗺️ 發現藏寶圖，挖得 '+g+' 金')}
+ else{G.food+=8;say('🐟 漁獲豐收，糧食 +8')}}
+const MQ=[{t:'第一桶金',d:'金幣累積達 800',f:()=>G.gold>=800,r:200},{t:'初試啼聲',d:'擊沉 2 艘海盜',f:()=>G.kills>=2,r:250},{t:'環遊四港',d:'造訪 4 個不同港口',f:()=>Object.keys(G.st.ports).length>=4,r:300},{t:'商會信任',d:'完成 3 件運送委託',f:()=>G.st.q>=3,r:400},{t:'換艘大船',d:'在船廠購買新船',f:()=>G.ship>0,r:600},{t:'海上霸主',d:'金幣累積達 5000',f:()=>G.gold>=5000,r:1500}];
+const DQ=[{t:'完成 3 次交易',n:3,cur:()=>G.st.trades-G.daily.base.trades,r:150},{t:'航行 300 格',n:300,cur:()=>Math.floor(G.st.dist-G.daily.base.dist),r:200},{t:'擊沉 1 艘海盜',n:1,cur:()=>G.kills-G.daily.base.kills,r:250},{t:'參觀 2 個景點',n:2,cur:()=>G.st.v-G.daily.base.v,r:150}];
+const ACH=[['初出茅廬','完成 1 次交易',()=>G.st.trades>=1],['商海老手','完成 20 次交易',()=>G.st.trades>=20],['海上屠夫','擊沉 10 艘海盜',()=>G.kills>=10],['環球旅人','造訪全部港口',()=>Object.keys(G.st.ports).length>=ports.length],['大富翁','金幣達 10000',()=>G.gold>=10000],['景點達人','參觀 20 次景點',()=>G.st.v>=20],['艦隊司令','擁有戰艦',()=>G.ship===3],['船長團','雇用 3 名副官',()=>G.off.length>=3]];
+const today=()=>new Date().toISOString().slice(0,10);
+function dailyReset(){const t=today();if(G.daily&&G.daily.date===t)return;const y=new Date(Date.now()-864e5).toISOString().slice(0,10);G.streak=(G.daily&&G.daily.date===y)?Math.min(7,G.streak+1):1;const b=100*G.streak;G.gold+=b;G.daily={date:t,base:{trades:G.st.trades,dist:G.st.dist,kills:G.kills,v:G.st.v},claimed:[0,0,0,0]};say('📅 每日登入第 '+G.streak+' 天 +'+b+' 金')}
+function check(){if(G.pause||!G.daily)return;dailyReset();
+ if(G.main<MQ.length&&MQ[G.main].f()){const q=MQ[G.main];G.gold+=q.r;G.main++;gain(80);say('🎯 主線完成：'+q.t+' +'+q.r+'金')}
+ ACH.forEach((a,i)=>{if(!G.ach[i]&&a[2]()){G.ach[i]=1;G.gold+=100;say('🏅 成就解鎖：'+a[0]+' +100金')}})}
+function save(){try{const s=C.on?C.sea:S;localStorage.setItem(KEY,JSON.stringify({G:{...G,pause:0,panel:null,battle:null},x:s.x,y:s.y,a:s.a}))}catch(e){}}
+function openFn(){if(G.battle||G.panel==='port')return;G.panel='fn';G.ftab=G.ftab||'main';renderFn()}
+const claimD=i=>{const q=DQ[i];if(q.cur()>=q.n&&!G.daily.claimed[i]){G.daily.claimed[i]=1;G.gold+=q.r;gain(20)}renderFn()};
+const toggleMute=()=>{G.mute=!G.mute;renderFn()},saveBtn=()=>{save();say('已存檔');renderFn()},resetGame=()=>{try{localStorage.removeItem(KEY)}catch(e){}location.reload()};
+function renderFn(){const T=[['main','主線'],['daily','每日'],['ach','成就'],['dex','圖鑑'],['set','設定']];let b='';
+ if(G.ftab==='main')b=MQ.map((q,i)=>`<div class='row'><span>${i<G.main?'✅':i===G.main?'🎯':'🔒'} ${q.t}<br><small>${q.d}（獎勵 ${q.r} 金）</small></span></div>`).join('');
+ else if(G.ftab==='daily')b=`<div class='hint'>連續登入 ${G.streak} 天，每日登入獎勵 ${100*G.streak} 金</div>`+DQ.map((q,i)=>{const c=Math.min(q.n,q.cur()),ok=c>=q.n,cl=G.daily.claimed[i];return `<div class='row'><span>${q.t}（${c}/${q.n}）</span><button ${ok&&!cl?'':'disabled'} onclick='claimD(${i})'>${cl?'已領':q.r+'金'}</button></div>`}).join('');
+ else if(G.ftab==='ach')b=ACH.map((a,i)=>`<div class='row'><span>${G.ach[i]?'🏅':'⬜'} ${a[0]}<br><small>${a[1]}</small></span></div>`).join('');
+ else if(G.ftab==='dex')b=ports.map((p,i)=>{let c=0;for(let k=0;k<6;k++)if(G.st.seen[i+':'+k])c++;return `<div class='row'><span>${G.st.ports[i]?'⚓':'❔'} ${p.name}</span><b>景點 ${c}/6</b></div>`}).join('');
+ else b=`<div class='row'><span>音效</span><button onclick='toggleMute()'>${G.mute?'已靜音':'開啟'}</button></div><div class='row'><span>手動存檔（每 10 秒自動存）</span><button onclick='saveBtn()'>存檔</button></div><div class='row'><span>重新開始（不可復原）</span><button onclick='resetGame()'>清除</button></div>`;
+ show(head('📋 功能')+`<div class='tabs'>${T.map(t=>`<button class='${t[0]===G.ftab?'on':''}' onclick="G.ftab='${t[0]}';renderFn()">${t[1]}</button>`).join('')}</div>`+b+'<div class="row"><span></span><button onclick="closeP()">關閉</button></div>')}
+function showTut(){show("<div class='row'><b>⚓ 歡迎，船長！</b></div><div class='bar'>1. ◀▶ 轉向（手機可按住畫面左／右側），⏩⏪ 調風帆。</div><div class='bar'>2. 靠近港口按「靠港」：貿易低買高賣、補給、酒館招副官、接運送任務、船廠換船。</div><div class='bar'>3. 紅字「☠海盜」會追你，進入回合制海戰；每 5 場出現海盜王。</div><div class='bar'>4. 上方「探索城市」開車逛景點，回到港口才能出航。</div><div class='bar'>5. 「功能」有主線、每日、成就、圖鑑與存檔，進度會自動存檔。</div><div class='row'><span></span><button onclick='G.tut=1;closeP();save()'>開始航海</button></div>")}
+{const el=document.getElementById('ov'),up=()=>{K_.l=0;K_.r=0};el.addEventListener('pointerdown',e=>{if(G.pause)return;const r=el.getBoundingClientRect(),x=(e.clientX-r.left)/r.width;if(x<.4){K_.l=1;S.tgt=-1}else if(x>.6){K_.r=1;S.tgt=-1}});['pointerup','pointercancel','pointerleave'].forEach(t=>el.addEventListener(t,up))}
+try{const d=JSON.parse(localStorage.getItem(KEY)||'null');if(d){Object.assign(G,d.G);G.pause=0;G.panel=null;G.battle=null;S.x=d.x;S.y=d.y;S.a=d.a}}catch(e){}
+dailyReset();if(!G.tut)showTut();
+say('揚帆出航！');loop();
+</script>
+<script>
+/* ===== PWA：註冊 Service Worker + 安裝按鈕 ===== */
+if('serviceWorker' in navigator&&(location.protocol==='https:'||['localhost','127.0.0.1'].includes(location.hostname)))
+ addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+{let dp=null;const ib=document.getElementById('installBtn');
+ addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;ib.hidden=false});
+ ib.onclick=async()=>{if(!dp)return;dp.prompt();try{await dp.userChoice}catch(_){}dp=null;ib.hidden=true};
+ addEventListener('appinstalled',()=>{ib.hidden=true});
+ const sa=matchMedia('(display-mode: standalone)').matches||navigator.standalone,
+  ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+ if(ios&&!sa)document.getElementById('iosHint').hidden=false}
+</script>
+</body>
+</html>
